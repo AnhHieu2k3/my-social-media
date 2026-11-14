@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Client } from '@stomp/stompjs'
 import { useQueryClient } from '@tanstack/react-query'
-import { getAccessToken } from './api'
+import { getAccessToken, refreshSession } from './api'
 import { useAuth } from './auth'
 import { insertMessage } from './chat'
 import type { Conversation, Message, Notification, ReadReceipt } from './types'
@@ -29,6 +29,31 @@ const RealtimeContext = createContext<Realtime | null>(null)
 
 /** How long a "typing" signal stays visible without a new one. */
 const TYPING_MS = 4000
+
+/** Reconnect with a fresh token this long before the current one expires. */
+const RENEW_BEFORE_MS = 30_000
+
+/** Expiry time (ms since epoch) from a JWT's payload, or null if it can't be read. */
+function tokenExpiry(token: string | null): number | null {
+  if (!token) return null
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const { exp } = JSON.parse(atob(payload)) as { exp?: number }
+    return typeof exp === 'number' ? exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+/** The current access token, refreshed first if it is missing or about to expire. */
+async function freshToken(): Promise<string | null> {
+  const expiry = tokenExpiry(getAccessToken())
+  if (expiry === null || expiry - Date.now() < RENEW_BEFORE_MS) {
+    const session = await refreshSession()
+    return session?.accessToken ?? null
+  }
+  return getAccessToken()
+}
 
 /**
  * Keeps one STOMP WebSocket open while signed in. Incoming events update the cached queries
@@ -58,14 +83,24 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) return
     let firstConnect = true
+    let renewTimer: ReturnType<typeof setTimeout> | undefined
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     const client = new Client({
       brokerURL: `${scheme}://${location.host}/ws`,
       reconnectDelay: 3000,
-      // Use the newest access token on every (re)connect
+      // Use a valid access token on every (re)connect. The server rejects frames once the token
+      // used at CONNECT has expired, so reconnect shortly before that with a fresh one.
       beforeConnect: async () => {
-        client.connectHeaders = { Authorization: `Bearer ${getAccessToken() ?? ''}` }
+        const token = await freshToken()
+        client.connectHeaders = { Authorization: `Bearer ${token ?? ''}` }
+        clearTimeout(renewTimer)
+        const expiry = tokenExpiry(token)
+        if (expiry !== null) {
+          renewTimer = setTimeout(() => client.forceDisconnect(), Math.max(expiry - Date.now() - RENEW_BEFORE_MS, 5_000))
+        }
       },
+      // e.g. "Token expired": drop the socket so the client reconnects with a new token
+      onStompError: () => client.forceDisconnect(),
       onConnect: () => {
         setConnected(true)
         // After a reconnect, catch up on anything pushed while we were offline
@@ -102,6 +137,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     clientRef.current = client
     client.activate()
     return () => {
+      clearTimeout(renewTimer)
       clientRef.current = null
       setConnected(false)
       client.deactivate()
