@@ -13,6 +13,9 @@ data:
   DB_URL: jdbc:postgresql://postgres:5432/socialdb
   # Services fetch the token-signing public key from userservice
   JWK_SET_URI: http://userservice/.well-known/jwks.json
+  # Browser origins allowed to open the notificationservice WebSocket (comma-separated patterns).
+  # Matches the gateway NodePort; add your real host here when you put the app behind a domain.
+  WS_ALLOWED_ORIGINS: http://localhost:30080,http://127.0.0.1:30080
 ---
 # Dev-only credentials. For anything real, create this Secret out-of-band
 # (kubectl create secret / sealed-secrets / external-secrets) instead of committing it.
