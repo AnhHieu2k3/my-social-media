@@ -12,10 +12,16 @@ import com.example.notificationservice.notification.NotificationService;
 import com.example.notificationservice.replica.UserCard;
 import com.example.notificationservice.replica.UserCards;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
-/** Turns activity events into notifications and keeps the local user copy up to date. */
+/**
+ * Turns activity events into notifications and keeps the local user copy up to date. Events arrive at
+ * least once: user upserts are naturally repeatable, notification handlers skip ids they have seen.
+ */
 @Component
 class EventListeners {
 
@@ -25,10 +31,14 @@ class EventListeners {
 
 	private final NotificationService notifications;
 
-	EventListeners(EventReader reader, UserCards users, NotificationService notifications) {
+	private final ProcessedEvents processed;
+
+	EventListeners(EventReader reader, UserCards users, NotificationService notifications,
+			ProcessedEvents processed) {
 		this.reader = reader;
 		this.users = users;
 		this.notifications = notifications;
+		this.processed = processed;
 	}
 
 	@KafkaListener(topics = Topics.USER_REGISTERED)
@@ -44,21 +54,30 @@ class EventListeners {
 	}
 
 	@KafkaListener(topics = Topics.USER_FOLLOWED)
-	void userFollowed(String payload) {
-		UserFollowed e = this.reader.read(payload, UserFollowed.class);
-		this.notifications.notify(e.followeeId(), Type.FOLLOW, e.followerId(), null, null);
+	@Transactional
+	public void userFollowed(ConsumerRecord<String, String> record) {
+		if (this.processed.firstTime(record)) {
+			UserFollowed e = this.reader.read(record.value(), UserFollowed.class);
+			this.notifications.notify(e.followeeId(), Type.FOLLOW, e.followerId(), null, null);
+		}
 	}
 
 	@KafkaListener(topics = Topics.POST_LIKED)
-	void postLiked(String payload) {
-		PostLiked e = this.reader.read(payload, PostLiked.class);
-		this.notifications.notify(e.postAuthorId(), Type.LIKE, e.likerId(), e.postId(), null);
+	@Transactional
+	public void postLiked(ConsumerRecord<String, String> record) {
+		if (this.processed.firstTime(record)) {
+			PostLiked e = this.reader.read(record.value(), PostLiked.class);
+			this.notifications.notify(e.postAuthorId(), Type.LIKE, e.likerId(), e.postId(), null);
+		}
 	}
 
 	@KafkaListener(topics = Topics.COMMENT_CREATED)
-	void commentCreated(String payload) {
-		CommentCreated e = this.reader.read(payload, CommentCreated.class);
-		this.notifications.notify(e.postAuthorId(), Type.COMMENT, e.authorId(), e.postId(), e.text());
+	@Transactional
+	public void commentCreated(ConsumerRecord<String, String> record) {
+		if (this.processed.firstTime(record)) {
+			CommentCreated e = this.reader.read(record.value(), CommentCreated.class);
+			this.notifications.notify(e.postAuthorId(), Type.COMMENT, e.authorId(), e.postId(), e.text());
+		}
 	}
 
 }

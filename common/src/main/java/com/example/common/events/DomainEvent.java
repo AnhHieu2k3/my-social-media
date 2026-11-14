@@ -1,8 +1,9 @@
 package com.example.common.events;
 
 /**
- * An event that is relayed to Kafka once the surrounding transaction commits.
- * Publish it with Spring's {@code ApplicationEventPublisher}; see {@link KafkaEventRelay}.
+ * An event for other services. Publish it with Spring's {@code ApplicationEventPublisher} inside a
+ * {@code @Transactional} method: {@link OutboxWriter} stores it with the data change and
+ * {@link OutboxRelay} sends it to Kafka after the commit.
  */
 public interface DomainEvent {
 

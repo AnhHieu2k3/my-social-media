@@ -17,7 +17,11 @@ import com.example.postservice.replica.FollowEdgeRepository;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
-/** Keeps the local user/follow copies and the Redis feeds in sync. All handlers are idempotent. */
+/**
+ * Keeps the local user/follow copies and the Redis feeds in sync. Events arrive at least once (outbox
+ * relay), so every handler is idempotent: upserts, deletes and Redis sorted-set adds/removes give the
+ * same result when repeated. No event-id bookkeeping is needed here, unlike notificationservice.
+ */
 @Component
 class EventListeners {
 
