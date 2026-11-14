@@ -1,0 +1,83 @@
+# Requires the shared manifests in ../../k8s (namespace, RBAC, config, infra).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: userservice
+  namespace: social
+  labels:
+    app: userservice
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: userservice
+  template:
+    metadata:
+      labels:
+        app: userservice
+    spec:
+      serviceAccountName: social-app
+      containers:
+        - name: userservice
+          image: userservice:0.0.1-SNAPSHOT
+          # Local clusters: load the image first (kind load docker-image / minikube image load).
+          # After rebuilding the same tag, run `kubectl rollout restart` or bump the tag.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: social-config
+            - secretRef:
+                name: social-db
+          # All replicas must sign with the same key. Create it once (see README):
+          #   kubectl -n social create secret generic social-jwt --from-file=private.pem --from-file=public.pem
+          env:
+            - name: JWT_PRIVATE_KEY
+              value: /etc/jwt/private.pem
+            - name: JWT_PUBLIC_KEY
+              value: /etc/jwt/public.pem
+          volumeMounts:
+            - name: jwt-keys
+              mountPath: /etc/jwt
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+      volumes:
+        - name: jwt-keys
+          secret:
+            secretName: social-jwt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: userservice   # must match lb://userservice in the gateway
+  namespace: social
+spec:
+  type: ClusterIP
+  selector:
+    app: userservice
+  ports:
+    - port: 80
+      targetPort: 8080

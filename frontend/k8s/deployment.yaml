@@ -1,0 +1,71 @@
+# Web app (nginx). nginx forwards /api and /ws to the gateway Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: social
+  labels:
+    app: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: frontend:0.0.1-SNAPSHOT
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GATEWAY_URL
+              value: http://gateway   # gateway Service listens on port 80
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: social
+spec:
+  type: ClusterIP
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80
+---
+# Public entry point. Needs an ingress controller (e.g. ingress-nginx); adjust host/TLS for real use.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: social
+  namespace: social
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"   # keep WebSockets open
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80

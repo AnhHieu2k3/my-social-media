@@ -1,0 +1,34 @@
+# Spring Cloud Kubernetes (discovery, config, reload, load balancer) reads these
+# resources from the API server. Without this the default ServiceAccount gets 403s.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: social-app
+  namespace: social
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: social-app-reader
+  namespace: social
+rules:
+  - apiGroups: [""]
+    resources: ["services", "endpoints", "pods", "configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: social-app-reader
+  namespace: social
+subjects:
+  - kind: ServiceAccount
+    name: social-app
+    namespace: social
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: social-app-reader

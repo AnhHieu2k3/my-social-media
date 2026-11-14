@@ -1,0 +1,22 @@
+# Build output
+build/
+.gradle/
+out/
+bin/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Frontend
+node_modules/
+dist/
+
+# Local secrets
+*.pem
+.env
+
+# TypeScript incremental build info
+*.tsbuildinfo

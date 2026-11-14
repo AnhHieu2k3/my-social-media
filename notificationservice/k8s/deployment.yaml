@@ -1,0 +1,67 @@
+# Requires the shared manifests in ../../k8s (namespace, RBAC, config, infra).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notificationservice
+  namespace: social
+  labels:
+    app: notificationservice
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: notificationservice
+  template:
+    metadata:
+      labels:
+        app: notificationservice
+    spec:
+      serviceAccountName: social-app
+      containers:
+        - name: notificationservice
+          image: notificationservice:0.0.1-SNAPSHOT
+          # Local clusters: load the image first (kind load docker-image / minikube image load).
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: social-config
+            - secretRef:
+                name: social-db
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notificationservice   # must match lb://notificationservice in the gateway
+  namespace: social
+spec:
+  type: ClusterIP
+  selector:
+    app: notificationservice
+  ports:
+    - port: 80
+      targetPort: 8080

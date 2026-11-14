@@ -1,0 +1,27 @@
+# Shared connection settings, injected into every app via envFrom.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: social-config
+  namespace: social
+data:
+  SPRING_PROFILES_ACTIVE: k8s
+  SERVER_PORT: "8080"
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  DB_URL: jdbc:postgresql://postgres:5432/socialdb
+  # Services fetch the token-signing public key from userservice
+  JWK_SET_URI: http://userservice/.well-known/jwks.json
+---
+# Dev-only credentials. For anything real, create this Secret out-of-band
+# (kubectl create secret / sealed-secrets / external-secrets) instead of committing it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: social-db
+  namespace: social
+type: Opaque
+stringData:
+  DB_USERNAME: social
+  DB_PASSWORD: social
