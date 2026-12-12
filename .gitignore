@@ -20,3 +20,15 @@ dist/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Other env files (keep an example file committed)
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
