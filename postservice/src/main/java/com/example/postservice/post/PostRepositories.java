@@ -40,6 +40,17 @@ interface PostLikeRepository extends JpaRepository<PostLike, PostLike.Key> {
 	@Query("select l.postId from PostLike l where l.userId = :userId and l.postId in :postIds")
 	Set<Long> likedAmong(long userId, Collection<Long> postIds);
 
+	/** @return 1 if the like was added, 0 if it already existed (safe under concurrent requests) */
+	@Modifying
+	@Query(value = "insert into {h-schema}likes (post_id, user_id) values (:postId, :userId) on conflict do nothing",
+			nativeQuery = true)
+	int insertIfAbsent(long postId, long userId);
+
+	/** @return 1 if a like was removed, 0 if there was none */
+	@Modifying
+	@Query("delete from PostLike l where l.postId = :postId and l.userId = :userId")
+	int deleteLike(long postId, long userId);
+
 }
 
 interface CommentRepository extends JpaRepository<Comment, Long> {
@@ -47,5 +58,10 @@ interface CommentRepository extends JpaRepository<Comment, Long> {
 	/** Comments on a post, oldest first, after {@code afterId}. */
 	@Query("select c from Comment c where c.postId = :postId and c.id > :afterId order by c.id")
 	List<Comment> page(long postId, long afterId, Limit limit);
+
+	/** @return 1 if the comment was removed, 0 if someone else removed it first */
+	@Modifying
+	@Query("delete from Comment c where c.id = :commentId")
+	int deleteComment(long commentId);
 
 }

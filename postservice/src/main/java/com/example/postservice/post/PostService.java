@@ -98,17 +98,23 @@ public class PostService {
 		return views(ids.stream().map(byId::get).filter(Objects::nonNull).toList(), viewerId);
 	}
 
+	public boolean isLive(long postId) {
+		return this.posts.findById(postId).filter(p -> !p.isDeleted()).isPresent();
+	}
+
 	/** Ids of an author's newest posts (for feed backfill / purge). */
 	public List<Long> recentIds(long authorId, int limit) {
 		return this.posts.recentIds(authorId, Limit.of(limit));
 	}
 
+	/**
+	 * Idempotent: liking twice (even concurrently) leaves one like. The insert decides who was first, so the
+	 * counter and the event change only once.
+	 */
 	@Transactional
 	public void like(long postId, long userId) {
 		Post post = live(postId);
-		PostLike.Key key = new PostLike.Key(postId, userId);
-		if (!this.likes.existsById(key)) {
-			this.likes.save(new PostLike(postId, userId));
+		if (this.likes.insertIfAbsent(postId, userId) == 1) {
 			this.posts.addLikes(postId, 1);
 			this.events.publishEvent(new PostLiked(postId, post.getAuthorId(), userId));
 		}
@@ -116,9 +122,7 @@ public class PostService {
 
 	@Transactional
 	public void unlike(long postId, long userId) {
-		PostLike.Key key = new PostLike.Key(postId, userId);
-		if (this.likes.existsById(key)) {
-			this.likes.deleteById(key);
+		if (this.likes.deleteLike(postId, userId) == 1) {
 			this.posts.addLikes(postId, -1);
 		}
 	}
@@ -152,8 +156,10 @@ public class PostService {
 		if (comment.getAuthorId() != userId && post.getAuthorId() != userId) {
 			throw Errors.forbidden("You cannot delete this comment");
 		}
-		this.comments.delete(comment);
-		this.posts.addComments(postId, -1);
+		// A concurrent delete of the same comment removes 0 rows here; only the winner decrements the count.
+		if (this.comments.deleteComment(commentId) == 1) {
+			this.posts.addComments(postId, -1);
+		}
 	}
 
 	private Post live(long postId) {

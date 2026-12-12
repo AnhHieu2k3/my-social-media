@@ -1,6 +1,7 @@
 package com.user.userservice.user;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,6 +18,7 @@ import com.example.common.web.Errors;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,12 +39,23 @@ public class UserService {
 
 	private final ApplicationEventPublisher events;
 
+	private final JdbcTemplate jdbc;
+
+	// Schema-qualified like app.outbox.table: plain JDBC does not use Hibernate's default_schema.
+	private static final String INSERT_FOLLOW = """
+			insert into users.follows (follower_id, followee_id) values (?, ?)
+			on conflict do nothing returning clock_timestamp()""";
+
+	private static final String DELETE_FOLLOW = """
+			delete from users.follows where follower_id = ? and followee_id = ? returning clock_timestamp()""";
+
 	UserService(UserRepository users, FollowRepository follows, PasswordEncoder passwords,
-			ApplicationEventPublisher events) {
+			ApplicationEventPublisher events, JdbcTemplate jdbc) {
 		this.users = users;
 		this.follows = follows;
 		this.passwords = passwords;
 		this.events = events;
+		this.jdbc = jdbc;
 	}
 
 	@Transactional
@@ -62,7 +75,8 @@ public class UserService {
 		user.setPasswordHash(this.passwords.encode(password));
 		user.setDisplayName(StringUtils.hasText(displayName) ? displayName.trim() : username);
 		this.users.save(user);
-		this.events.publishEvent(new UserRegistered(user.getId(), user.getUsername(), user.getDisplayName(), null));
+		this.events.publishEvent(new UserRegistered(user.getId(), user.getUsername(), user.getDisplayName(), null,
+				user.getUpdatedAt()));
 		return user;
 	}
 
@@ -102,7 +116,8 @@ public class UserService {
 		}
 		user.setUpdatedAt(Instant.now());
 		this.events.publishEvent(
-				new UserUpdated(user.getId(), user.getUsername(), user.getDisplayName(), user.getAvatarUrl()));
+				new UserUpdated(user.getId(), user.getUsername(), user.getDisplayName(), user.getAvatarUrl(),
+						user.getUpdatedAt()));
 		return toResponse(user, userId);
 	}
 
@@ -113,7 +128,11 @@ public class UserService {
 		return this.users.search(q.trim(), Limit.of(limit)).stream().map(u -> toResponse(u, viewerId)).toList();
 	}
 
-	/** @return true if a new follow was created, false if it already existed */
+	/**
+	 * Idempotent: following twice (even concurrently) leaves one follow and publishes one event. The insert
+	 * decides who was first.
+	 * @return true if a new follow was created, false if it already existed
+	 */
 	@Transactional
 	public boolean follow(long followerId, long followeeId) {
 		if (followerId == followeeId) {
@@ -122,21 +141,25 @@ public class UserService {
 		if (!this.users.existsById(followeeId)) {
 			throw Errors.notFound("User");
 		}
-		if (this.follows.existsByFollowerIdAndFolloweeId(followerId, followeeId)) {
-			return false;
-		}
-		this.follows.save(new Follow(followerId, followeeId));
-		this.events.publishEvent(new UserFollowed(followerId, followeeId));
-		return true;
+		Optional<Instant> at = changeFollow(INSERT_FOLLOW, followerId, followeeId);
+		at.ifPresent(t -> this.events.publishEvent(new UserFollowed(followerId, followeeId, t)));
+		return at.isPresent();
 	}
 
 	@Transactional
 	public void unfollow(long followerId, long followeeId) {
-		Follow.Key key = new Follow.Key(followerId, followeeId);
-		if (this.follows.existsById(key)) {
-			this.follows.deleteById(key);
-			this.events.publishEvent(new UserUnfollowed(followerId, followeeId));
-		}
+		changeFollow(DELETE_FOLLOW, followerId, followeeId)
+			.ifPresent(t -> this.events.publishEvent(new UserUnfollowed(followerId, followeeId, t)));
+	}
+
+	/**
+	 * Runs a follow insert/delete and returns the database clock read right after it, or empty if no row
+	 * changed. One clock (Postgres) and the row lock make the times of follow/unfollow of a pair increase
+	 * in the order the changes commit, which consumers rely on (see UserEvents).
+	 */
+	private Optional<Instant> changeFollow(String sql, long followerId, long followeeId) {
+		return this.jdbc.query(sql, (rs, row) -> rs.getObject(1, OffsetDateTime.class).toInstant(), followerId,
+				followeeId).stream().findFirst();
 	}
 
 	public CursorPage<UserResponse> followers(long userId, String cursor, int limit, long viewerId) {

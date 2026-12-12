@@ -9,7 +9,6 @@ import com.example.common.events.UserEvents.UserRegistered;
 import com.example.common.events.UserEvents.UserUpdated;
 import com.example.notificationservice.notification.Notification.Type;
 import com.example.notificationservice.notification.NotificationService;
-import com.example.notificationservice.replica.UserCard;
 import com.example.notificationservice.replica.UserCards;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -44,13 +43,13 @@ class EventListeners {
 	@KafkaListener(topics = Topics.USER_REGISTERED)
 	void userRegistered(String payload) {
 		UserRegistered e = this.reader.read(payload, UserRegistered.class);
-		this.users.save(new UserCard(e.userId(), e.username(), e.displayName(), e.avatarUrl()));
+		this.users.apply(e.userId(), e.username(), e.displayName(), e.avatarUrl(), e.updatedAt());
 	}
 
 	@KafkaListener(topics = Topics.USER_UPDATED)
 	void userUpdated(String payload) {
 		UserUpdated e = this.reader.read(payload, UserUpdated.class);
-		this.users.save(new UserCard(e.userId(), e.username(), e.displayName(), e.avatarUrl()));
+		this.users.apply(e.userId(), e.username(), e.displayName(), e.avatarUrl(), e.updatedAt());
 	}
 
 	@KafkaListener(topics = Topics.USER_FOLLOWED)

@@ -9,9 +9,8 @@ import com.example.common.events.UserEvents.UserRegistered;
 import com.example.common.events.UserEvents.UserUnfollowed;
 import com.example.common.events.UserEvents.UserUpdated;
 import com.example.postservice.feed.FeedService;
-import com.example.postservice.replica.Author;
+import com.example.postservice.post.PostService;
 import com.example.postservice.replica.AuthorRepository;
-import com.example.postservice.replica.FollowEdge;
 import com.example.postservice.replica.FollowEdgeRepository;
 
 import org.springframework.kafka.annotation.KafkaListener;
@@ -33,43 +32,67 @@ class EventListeners {
 
 	private final FeedService feed;
 
-	EventListeners(EventReader reader, AuthorRepository authors, FollowEdgeRepository follows, FeedService feed) {
+	private final PostService posts;
+
+	EventListeners(
+			EventReader reader,
+			AuthorRepository authors,
+			FollowEdgeRepository follows,
+			FeedService feed,
+			PostService posts) {
 		this.reader = reader;
 		this.authors = authors;
 		this.follows = follows;
 		this.feed = feed;
+		this.posts = posts;
 	}
 
 	@KafkaListener(topics = Topics.USER_REGISTERED)
 	void userRegistered(String payload) {
 		UserRegistered e = this.reader.read(payload, UserRegistered.class);
-		this.authors.save(new Author(e.userId(), e.username(), e.displayName(), e.avatarUrl()));
+		this.authors.apply(e.userId(), e.username(), e.displayName(), e.avatarUrl(), e.updatedAt());
 	}
 
 	@KafkaListener(topics = Topics.USER_UPDATED)
 	void userUpdated(String payload) {
 		UserUpdated e = this.reader.read(payload, UserUpdated.class);
-		this.authors.save(new Author(e.userId(), e.username(), e.displayName(), e.avatarUrl()));
+		this.authors.apply(e.userId(), e.username(), e.displayName(), e.avatarUrl(), e.updatedAt());
 	}
 
 	@KafkaListener(topics = Topics.USER_FOLLOWED)
 	void userFollowed(String payload) {
 		UserFollowed e = this.reader.read(payload, UserFollowed.class);
-		this.follows.save(new FollowEdge(e.followerId(), e.followeeId()));
-		this.feed.backfill(e.followerId(), e.followeeId());
+		this.follows.apply(e.followerId(), e.followeeId(), true, e.at());
+		syncFeed(e.followerId(), e.followeeId());
 	}
 
 	@KafkaListener(topics = Topics.USER_UNFOLLOWED)
 	void userUnfollowed(String payload) {
 		UserUnfollowed e = this.reader.read(payload, UserUnfollowed.class);
-		this.follows.deleteById(new FollowEdge.Key(e.followerId(), e.followeeId()));
-		this.feed.purge(e.followerId(), e.followeeId());
+		this.follows.apply(e.followerId(), e.followeeId(), false, e.at());
+		syncFeed(e.followerId(), e.followeeId());
+	}
+
+	/**
+	 * Makes the follower's feed match the stored follow state, not the event: a stale event that was ignored
+	 * still leaves the feed right, and a redelivery after a Redis failure repeats the work.
+	 */
+	private void syncFeed(long followerId, long followeeId) {
+		if (this.follows.isActive(followerId, followeeId).orElse(false)) {
+			this.feed.backfill(followerId, followeeId);
+		}
+		else {
+			this.feed.purge(followerId, followeeId);
+		}
 	}
 
 	@KafkaListener(topics = Topics.POST_CREATED)
 	void postCreated(String payload) {
 		PostCreated e = this.reader.read(payload, PostCreated.class);
-		this.feed.fanOut(e.postId(), e.authorId());
+		// post.deleted is another topic and may have been handled first; don't put a deleted post back.
+		if (this.posts.isLive(e.postId())) {
+			this.feed.fanOut(e.postId(), e.authorId());
+		}
 	}
 
 	@KafkaListener(topics = Topics.POST_DELETED)

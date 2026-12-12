@@ -1,5 +1,7 @@
 package com.example.notificationservice.replica;
 
+import java.time.Instant;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -27,5 +29,8 @@ public class UserCard {
 
 	@Column(name = "avatar_url", length = 500)
 	private String avatarUrl;
+
+	@Column(name = "updated_at")
+	private Instant updatedAt;
 
 }

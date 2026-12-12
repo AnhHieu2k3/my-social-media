@@ -10,7 +10,7 @@ import org.testcontainers.utility.DockerImageName;
 
 // Real Postgres/Kafka/Redis for tests; Spring Boot wires the connection details automatically.
 @TestConfiguration(proxyBeanMethods = false)
-class TestcontainersConfiguration {
+public class TestcontainersConfiguration {
 
 	@Bean
 	@ServiceConnection

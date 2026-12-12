@@ -1,5 +1,6 @@
 package com.example.notificationservice.replica;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
@@ -21,8 +22,9 @@ public class UserCards {
 		this.repository = repository;
 	}
 
-	public void save(UserCard card) {
-		this.repository.save(card);
+	/** Stores a user's display data unless a newer version is already stored (see UserEvents). */
+	public void apply(long id, String username, String displayName, String avatarUrl, Instant updatedAt) {
+		this.repository.apply(id, username, displayName, avatarUrl, updatedAt);
 	}
 
 	public Map<Long, UserView> views(Collection<Long> ids) {
